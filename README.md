@@ -15,9 +15,4 @@ Telegram 频道 [@rboyy_moments](https://t.me/rboyy_moments) 的网页版「朋�
 
 ## 评论
 
-频道关联了讨论群「瑞Boy的日常 · 评论区」，新帖会自动转发过去；网页通过 Telegram 评论组件嵌入评论区（需要 Telegram 账号登录才能发言）。
-
-## 结构
-
-- `sync.py`：抓 `t.me/s/rboyy_moments` → `data/posts.json` + `media/` + `site/`（纯标准库）
-- `.github/workflows/sync.yml`：每 15 分钟跑一次，提交变化并部署 GitHub Pages
+用 Giscus（GitHub Discussions），复用博客的评论仓库 `rboyy/giscus-`（Announcements 分类），每帖对应一个 discussion（`mapping=specific`，term `moments/p<帖子id>`）。看评论不用登录，发言要 GitHub 账号。

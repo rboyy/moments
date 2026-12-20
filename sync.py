@@ -21,6 +21,23 @@ SITE_TITLE = "瑞Boy的日常"
 SITE_DESC = "想说的话、随手拍的图，都发在 Telegram，网页自动同步。"
 SITE_URL = "https://rboyy.github.io/moments/"  # 结尾带 /
 CHANNEL_URL = f"https://t.me/{CHANNEL}"
+BLOG_URL = "https://rboyy.github.io/"
+BLOG_LABEL = "rboyy.github.io"
+# Giscus 评论（复用博客的 GitHub Discussions 仓库，配置抄自博客）
+GISCUS = {
+    "repo": "rboyy/giscus-",
+    "repo-id": "R_kgDOSr_Htg",
+    "category": "Announcements",
+    "category-id": "DIC_kwDOSr_Hts4C-Ihb",
+    "mapping": "specific",
+    "strict": "0",
+    "reactions-enabled": "1",
+    "emit-metadata": "0",
+    "input-position": "top",
+    "theme": "preferred_color_scheme",
+    "lang": "zh-CN",
+    "loading": "lazy",
+}
 BJ = timezone(timedelta(hours=8))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -276,10 +293,10 @@ main{flex:1}
 .imgs img{flex:0 0 auto;display:block;width:min(100%,28rem);max-height:min(70vh,28rem);object-fit:contain;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);cursor:zoom-in;transition:transform .3s,opacity .3s}
 .imgs img:hover{transform:scale(1.05);opacity:.95}
 .media-link{display:inline-block;margin-top:10px;font-size:13px;color:inherit;text-decoration:underline;text-decoration-color:var(--lu);text-underline-offset:2px}
-.cmts{margin-top:12px;min-height:0}
-.cmts:has(iframe) .cmt-fallback{display:none}
-.cmt-fallback{display:inline-block;border:1px solid var(--border);border-radius:var(--radius);padding:5px 10px;font-size:13px;font-weight:500;color:var(--fg);text-decoration:none;background:var(--bg)}
-.cmt-fallback:hover{background:var(--muted)}
+.cmt-btn{display:inline-block;margin-top:10px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 10px;font:500 12px/1.5 inherit;font-family:inherit;color:var(--fg);background:var(--bg);cursor:pointer}
+.cmts{display:none;margin-top:10px}
+.cmts.open{display:block}
+.cmts .giscus{min-height:60px}
 .empty{text-align:center;color:var(--mfg);padding:60px 0}
 footer{padding:16px;border-top:1px solid var(--border);text-align:center;color:var(--mfg);font-size:13px}
 footer a{color:inherit;text-decoration:none}
@@ -315,27 +332,26 @@ JS = """
     var r=rel(el.getAttribute('datetime'));if(r)el.textContent=r;
   });
 
-  var base=location.origin+location.pathname;
-  function loadCmts(box){
+  var G=__GISCUS__;
+  function loadGiscus(box,id){
     if(box.dataset.loaded)return;box.dataset.loaded='1';
-    var id=box.dataset.post;
     var s=document.createElement('script');
-    s.async=true;
-    s.src='https://telegram.org/js/telegram-widget.js?24';
-    s.setAttribute('data-telegram-discussion','rboyy_moments/'+id);
-    s.setAttribute('data-comments-limit','5');
-    s.setAttribute('data-width','100%');
-    s.setAttribute('data-page-url',base+'#p'+id);
-    if(window.matchMedia&&matchMedia('(prefers-color-scheme:dark)').matches)s.setAttribute('data-dark','1');
+    s.src='https://giscus.app/client.js';
+    s.async=true;s.crossOrigin='anonymous';
+    for(var k in G)s.setAttribute('data-'+k,G[k]);
+    s.setAttribute('data-term','moments/p'+id);
     box.appendChild(s);
   }
-  var boxes=[].slice.call(document.querySelectorAll('.cmts[data-post]'));
-  if('IntersectionObserver' in window){
-    var io=new IntersectionObserver(function(es){
-      es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);loadCmts(e.target);}});
-    },{rootMargin:'400px 0px'});
-    boxes.forEach(function(b){io.observe(b);});
-  }else{boxes.forEach(loadCmts);}
+  var openBox=null,openBtn=null;
+  document.addEventListener('click',function(e){
+    var btn=e.target.closest('.cmt-btn');if(!btn)return;
+    var box=document.getElementById('c'+btn.dataset.post);if(!box)return;
+    if(openBox){openBox.classList.remove('open');if(openBtn)openBtn.textContent='评论';}
+    if(box===openBox){openBox=null;openBtn=null;return;}
+    box.classList.add('open');btn.textContent='收起';
+    openBox=box;openBtn=btn;
+    loadGiscus(box,btn.dataset.post);
+  });
 })();
 """
 
@@ -372,9 +388,8 @@ def render(posts):
             parts.append("</div>")
         if p["media_link"]:
             parts.append(f'<a class="media-link" href="{CHANNEL_URL}/{p["id"]}" target="_blank" rel="noopener">▶ 视频 / 附件 · 去 Telegram 看</a>')
-        parts.append(
-            f'<div class="cmts" data-post="{p["id"]}">'
-            f'<a class="cmt-fallback" href="{CHANNEL_URL}/{p["id"]}?comment=1" target="_blank" rel="noopener">在 Telegram 评论</a></div>')
+        parts.append(f'<button class="cmt-btn" type="button" data-post="{p["id"]}">评论</button>')
+        parts.append(f'<div class="cmts" id="c{p["id"]}"></div>')
         parts.append('</article>')
         items.append("".join(parts))
 
@@ -396,7 +411,7 @@ def render(posts):
 <div class="col">
 <header>
 <h1>{html.escape(SITE_TITLE)}</h1>
-<a href="{CHANNEL_URL}" target="_blank" rel="noopener">@{CHANNEL}</a>
+<a href="{BLOG_URL}" target="_blank" rel="noopener">{BLOG_LABEL}</a>
 </header>
 <main>
 {body}
@@ -404,7 +419,7 @@ def render(posts):
 <footer>同步自 <a href="{CHANNEL_URL}" target="_blank" rel="noopener">@{CHANNEL}</a> · <a href="feed.xml">RSS</a></footer>
 </div>
 <div id="lb"><img src="" alt=""></div>
-<script>{JS}</script>
+<script>{JS.replace("__GISCUS__", json.dumps(GISCUS, ensure_ascii=False))}</script>
 </body>
 </html>
 """
