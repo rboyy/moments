@@ -248,49 +248,95 @@ def sync(full=False):
 # ---------------------------------------------------------------- render
 
 CSS = """
-:root{--bg:#f6f6f7;--card:#fff;--fg:#1a1a1a;--muted:#8a8a8e;--line:#e6e6e8;--accent:#3b82f6}
-@media(prefers-color-scheme:dark){:root{--bg:#0f0f10;--card:#1c1c1e;--fg:#e8e8ea;--muted:#8e8e93;--line:#2c2c2e;--accent:#60a5fa}}
+:root{--bg:oklch(99.4% .0013 106.4);--fg:oklch(24.3% .0076 95.4);--muted:oklch(96.1% .0029 84.6);--mfg:oklch(55.3% .0106 106.7);--border:oklch(93.3% .0027 106.5);--lu:#858585;--radius:.625rem}
+@media(prefers-color-scheme:dark){:root{--bg:oklch(17.7% .002 106.6);--fg:oklch(94.9% .0027 106.5);--muted:oklch(28.4% .0036 106.6);--mfg:oklch(70.8% .0085 100);--border:oklch(100% 0 0/.1);--lu:#7d7d7d}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
-.wrap{max-width:600px;margin:0 auto;padding:0 14px}
-header{padding:44px 0 22px;text-align:center}
-header h1{margin:0;font-size:24px;letter-spacing:.5px}
-header p{margin:8px 0 0;color:var(--muted);font-size:13px}
-header a{color:var(--muted)}
-.post{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 18px 14px;margin-bottom:14px}
-.post .text{white-space:pre-wrap;word-break:break-word}
-.post .text a{color:var(--accent);text-decoration:none}
-.post .text blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--line);color:var(--muted)}
-.post .text pre,.post .text code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;background:var(--bg);border-radius:6px}
-.post .text pre{padding:10px 12px;overflow:auto}
-.post .text code{padding:1px 5px}
-.post .text tg-spoiler{background:var(--fg);color:transparent;border-radius:4px;cursor:pointer}
-.post .text tg-spoiler:hover{color:var(--fg);background:transparent}
-.photos{margin-top:10px;display:grid;gap:4px}
-.photos.n1{grid-template-columns:1fr}
-.photos.n2{grid-template-columns:1fr 1fr}
-.photos.n3{grid-template-columns:repeat(3,1fr)}
-.photos img{display:block;width:100%;height:100%;object-fit:cover;border-radius:10px;cursor:zoom-in;background:var(--bg)}
-.photos.n3 img{aspect-ratio:1/1}
-.photos.n2 img{aspect-ratio:1/1}
-.post .meta{display:flex;justify-content:space-between;align-items:center;margin-top:12px;color:var(--muted);font-size:12px}
-.post .meta a{color:inherit;text-decoration:none}
-.media-link{display:inline-block;margin-top:10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;color:var(--accent);text-decoration:none;font-size:14px}
-.empty{text-align:center;color:var(--muted);padding:60px 0}
-footer{text-align:center;color:var(--muted);font-size:12px;padding:24px 0 48px}
-footer a{color:inherit}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+.col{max-width:42rem;margin:0 auto;min-height:100svh;display:flex;flex-direction:column}
+header{padding:16px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+header h1{margin:0;font-size:20px;line-height:1.4;font-weight:700}
+header a{font-size:13px;color:var(--mfg);text-decoration:none;white-space:nowrap}
+header a:hover{color:var(--fg);text-decoration:underline}
+main{flex:1}
+.post{padding:16px;border-bottom:1px solid var(--border);transition:background .15s}
+.post:hover{background:var(--muted)}
+.time{display:inline-block;font-size:12px;opacity:.5;color:inherit;text-decoration:none}
+.time:hover{text-decoration:underline}
+.cnt{margin-top:2px;font-size:15px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+.cnt a{color:inherit;text-decoration:underline;text-decoration-color:var(--lu);text-underline-offset:2px}
+.cnt a:hover{text-decoration-color:var(--fg)}
+.cnt blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--border);color:var(--mfg)}
+.cnt pre,.cnt code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:var(--muted);border-radius:6px}
+.cnt pre{padding:10px 12px;overflow:auto;white-space:pre}
+.cnt code{padding:1px 5px}
+.cnt tg-spoiler{background:var(--fg);color:transparent;border-radius:4px;cursor:pointer}
+.cnt tg-spoiler:hover{color:var(--fg);background:transparent}
+.imgs{margin:12px 0 4px;display:flex;gap:8px;overflow-x:auto;border-radius:var(--radius);scrollbar-width:none}
+.imgs::-webkit-scrollbar{display:none}
+.imgs img{flex:0 0 auto;display:block;width:min(100%,28rem);max-height:min(70vh,28rem);object-fit:contain;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);cursor:zoom-in;transition:transform .3s,opacity .3s}
+.imgs img:hover{transform:scale(1.05);opacity:.95}
+.media-link{display:inline-block;margin-top:10px;font-size:13px;color:inherit;text-decoration:underline;text-decoration-color:var(--lu);text-underline-offset:2px}
+.cmts{margin-top:12px;min-height:0}
+.cmts:has(iframe) .cmt-fallback{display:none}
+.cmt-fallback{display:inline-block;border:1px solid var(--border);border-radius:var(--radius);padding:5px 10px;font-size:13px;font-weight:500;color:var(--fg);text-decoration:none;background:var(--bg)}
+.cmt-fallback:hover{background:var(--muted)}
+.empty{text-align:center;color:var(--mfg);padding:60px 0}
+footer{padding:16px;border-top:1px solid var(--border);text-align:center;color:var(--mfg);font-size:13px}
+footer a{color:inherit;text-decoration:none}
+footer a:hover{text-decoration:underline}
 #lb{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;padding:16px;z-index:9;cursor:zoom-out}
 #lb img{max-width:100%;max-height:100%;border-radius:4px}
 body.lb-open{overflow:hidden}
 """
 
 JS = """
-document.addEventListener('click',function(e){
-  var t=e.target;
-  if(t.matches('.photos img')){var lb=document.getElementById('lb');lb.querySelector('img').src=t.src;lb.style.display='flex';document.body.classList.add('lb-open');}
-  else if(t.closest('#lb')){document.getElementById('lb').style.display='none';document.body.classList.remove('lb-open');}
-});
-document.addEventListener('keydown',function(e){if(e.key==='Escape'){var lb=document.getElementById('lb');if(lb.style.display==='flex'){lb.style.display='none';document.body.classList.remove('lb-open');}}});
+(function(){
+  var lb=document.getElementById('lb');
+  function closeLb(){lb.style.display='none';document.body.classList.remove('lb-open');}
+  document.addEventListener('click',function(e){
+    var t=e.target;
+    if(t.matches('.imgs img')){lb.querySelector('img').src=t.src;lb.style.display='flex';document.body.classList.add('lb-open');}
+    else if(t.closest('#lb')){closeLb();}
+  });
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLb();});
+
+  function rel(iso){
+    var t=new Date(iso).getTime();if(isNaN(t))return null;
+    var s=(Date.now()-t)/1000;
+    if(s<60)return '刚刚';
+    if(s<3600)return Math.floor(s/60)+' 分钟前';
+    if(s<86400)return '大约 '+Math.floor(s/3600)+' 小时前';
+    var d=Math.floor(s/86400);
+    if(d<2)return '昨天';
+    if(d<30)return d+' 天前';
+    return null;
+  }
+  document.querySelectorAll('time[datetime]').forEach(function(el){
+    var r=rel(el.getAttribute('datetime'));if(r)el.textContent=r;
+  });
+
+  var base=location.origin+location.pathname;
+  function loadCmts(box){
+    if(box.dataset.loaded)return;box.dataset.loaded='1';
+    var id=box.dataset.post;
+    var s=document.createElement('script');
+    s.async=true;
+    s.src='https://telegram.org/js/telegram-widget.js?24';
+    s.setAttribute('data-telegram-discussion','rboyy_moments/'+id);
+    s.setAttribute('data-comments-limit','5');
+    s.setAttribute('data-width','100%');
+    s.setAttribute('data-page-url',base+'#p'+id);
+    if(window.matchMedia&&matchMedia('(prefers-color-scheme:dark)').matches)s.setAttribute('data-dark','1');
+    box.appendChild(s);
+  }
+  var boxes=[].slice.call(document.querySelectorAll('.cmts[data-post]'));
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(es){
+      es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);loadCmts(e.target);}});
+    },{rootMargin:'400px 0px'});
+    boxes.forEach(function(b){io.observe(b);});
+  }else{boxes.forEach(loadCmts);}
+})();
 """
 
 
@@ -313,21 +359,23 @@ def render(posts):
     items = []
     for p in reversed(posts):  # 最新在前
         dt = fmt_bj(p["date"])
-        parts = [f'<div class="post" id="p{p["id"]}">']
+        abs_time = f"{dt.year}-{dt.month:02d}-{dt.day:02d} {dt.hour:02d}:{dt.minute:02d}"
+        parts = [f'<article class="post" id="p{p["id"]}">']
+        parts.append(f'<a class="time" href="#p{p["id"]}"><time datetime="{p["date"]}" title="{abs_time}">{abs_time}</time></a>')
         if p["text_html"]:
-            parts.append(f'<div class="text">{p["text_html"]}</div>')
+            parts.append(f'<div class="cnt">{p["text_html"]}</div>')
         ph = p["photos"]
         if ph:
-            n = 1 if len(ph) == 1 else (2 if len(ph) == 2 else 3)
-            parts.append(f'<div class="photos n{n}">')
+            parts.append('<div class="imgs">')
             for rel in ph:
                 parts.append(f'<img src="{html.escape(rel)}" loading="lazy" alt="">')
             parts.append("</div>")
         if p["media_link"]:
             parts.append(f'<a class="media-link" href="{CHANNEL_URL}/{p["id"]}" target="_blank" rel="noopener">▶ 视频 / 附件 · 去 Telegram 看</a>')
         parts.append(
-            f'<div class="meta"><span>{dt.year}-{dt.month:02d}-{dt.day:02d} {dt.hour:02d}:{dt.minute:02d}</span>'
-            f'<a href="#p{p["id"]}" title="链接">#{p["id"]}</a></div></div>')
+            f'<div class="cmts" data-post="{p["id"]}">'
+            f'<a class="cmt-fallback" href="{CHANNEL_URL}/{p["id"]}?comment=1" target="_blank" rel="noopener">在 Telegram 评论</a></div>')
+        parts.append('</article>')
         items.append("".join(parts))
 
     body = "\n".join(items) if items else '<div class="empty">还没有动态</div>'
@@ -339,15 +387,16 @@ def render(posts):
 <title>{html.escape(SITE_TITLE)}</title>
 <meta name="description" content="{html.escape(SITE_DESC)}">
 <meta name="referrer" content="no-referrer">
+<link rel="canonical" href="{SITE_URL}">
 <link rel="alternate" type="application/atom+xml" title="{html.escape(SITE_TITLE)}" href="feed.xml">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📍</text></svg>">
 <style>{CSS}</style>
 </head>
 <body>
-<div class="wrap">
+<div class="col">
 <header>
 <h1>{html.escape(SITE_TITLE)}</h1>
-<p>{html.escape(SITE_DESC)}<br>发在 <a href="{CHANNEL_URL}" target="_blank" rel="noopener">Telegram 频道</a>，这里自动同步</p>
+<a href="{CHANNEL_URL}" target="_blank" rel="noopener">@{CHANNEL}</a>
 </header>
 <main>
 {body}
