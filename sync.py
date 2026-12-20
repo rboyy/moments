@@ -273,6 +273,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,B
 .col{max-width:42rem;margin:0 auto;min-height:100svh;display:flex;flex-direction:column}
 header{padding:16px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 header h1{margin:0;font-size:20px;line-height:1.4;font-weight:700}
+header h1 a{font:inherit;color:inherit;text-decoration:none}
 header a{font-size:13px;color:var(--mfg);text-decoration:none;white-space:nowrap}
 header a .t2{display:none}
 header a:hover .t1{display:none}
@@ -414,7 +415,7 @@ def render(posts):
 <body>
 <div class="col">
 <header>
-<h1>{html.escape(SITE_TITLE)}</h1>
+<h1><a href="./">{html.escape(SITE_TITLE)}</a></h1>
 <a href="{BLOG_URL}" target="_blank" rel="noopener"><span class="t1">{BLOG_LABEL}</span><span class="t2">{BLOG_HOVER}</span></a>
 </header>
 <main>
