@@ -9,6 +9,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.request
@@ -300,6 +301,15 @@ def fmt_bj(iso):
 
 def render(posts):
     os.makedirs(SITE_DIR, exist_ok=True)
+    # 把用到的图片复制进 site/media（部署产物是 site 目录）
+    site_media = os.path.join(SITE_DIR, "media")
+    shutil.rmtree(site_media, ignore_errors=True)
+    os.makedirs(site_media, exist_ok=True)
+    for p in posts:
+        for rel in p["photos"]:
+            src = os.path.join(HERE, rel)
+            if os.path.exists(src):
+                shutil.copy2(src, os.path.join(site_media, os.path.basename(rel)))
     items = []
     for p in reversed(posts):  # 最新在前
         dt = fmt_bj(p["date"])
