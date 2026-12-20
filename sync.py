@@ -22,7 +22,8 @@ SITE_DESC = "想说的话、随手拍的图，都发在 Telegram，网页自动�
 SITE_URL = "https://rboyy.github.io/moments/"  # 结尾带 /
 CHANNEL_URL = f"https://t.me/{CHANNEL}"
 BLOG_URL = "https://rboyy.github.io/"
-BLOG_LABEL = "rboyy.github.io"
+BLOG_LABEL = "RBoy Blog"
+BLOG_HOVER = "去看看瑞Boy的Blog"
 # Giscus 评论（复用博客的 GitHub Discussions 仓库，配置抄自博客）
 GISCUS = {
     "repo": "rboyy/giscus-",
@@ -273,6 +274,9 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,B
 header{padding:16px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 header h1{margin:0;font-size:20px;line-height:1.4;font-weight:700}
 header a{font-size:13px;color:var(--mfg);text-decoration:none;white-space:nowrap}
+header a .t2{display:none}
+header a:hover .t1{display:none}
+header a:hover .t2{display:inline}
 header a:hover{color:var(--fg);text-decoration:underline}
 main{flex:1}
 .post{padding:16px;border-bottom:1px solid var(--border);transition:background .15s}
@@ -411,7 +415,7 @@ def render(posts):
 <div class="col">
 <header>
 <h1>{html.escape(SITE_TITLE)}</h1>
-<a href="{BLOG_URL}" target="_blank" rel="noopener">{BLOG_LABEL}</a>
+<a href="{BLOG_URL}" target="_blank" rel="noopener"><span class="t1">{BLOG_LABEL}</span><span class="t2">{BLOG_HOVER}</span></a>
 </header>
 <main>
 {body}
