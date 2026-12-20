@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 CHANNEL = "rboyy_moments"
 SITE_TITLE = "瑞Boy的日常"
 SITE_DESC = "想说的话、随手拍的图，都发在 Telegram，网页自动同步。"
-SITE_URL = "https://moments.rboyy.github.io/"  # 结尾带 /
+SITE_URL = "https://rboyy.github.io/moments/"  # 结尾带 /
 CHANNEL_URL = f"https://t.me/{CHANNEL}"
 BJ = timezone(timedelta(hours=8))
 

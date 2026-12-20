@@ -2,8 +2,8 @@
 
 Telegram 频道 [@rboyy_moments](https://t.me/rboyy_moments) 的网页版「朋友圈」，自动同步。
 
-- 网页：https://moments.rboyy.github.io/
-- RSS：https://moments.rboyy.github.io/feed.xml
+- 网页：https://rboyy.github.io/moments/
+- RSS：https://rboyy.github.io/moments/feed.xml
 
 ## 怎么发
 
