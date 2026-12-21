@@ -161,7 +161,8 @@ MEDIA_HINTS = ("tgme_widget_message_video_player", "tgme_widget_message_video_wr
 
 
 def parse_block(mid, block):
-    msg = {"id": mid, "date": None, "text_html": "", "text": "", "photos": [], "media_link": False}
+    msg = {"id": mid, "date": None, "text_html": "", "text": "", "photos": [], "media_link": False,
+           "forwarded": "tgme_widget_message_forwarded_from" in block}
     m = re.search(r'<time datetime="([^"]+)"', block)
     if m:
         msg["date"] = datetime.fromisoformat(m.group(1)).astimezone(timezone.utc).isoformat()
@@ -189,6 +190,29 @@ def download_photo(url, path):
     with open(tmp, "wb") as f:
         f.write(fetch(url, binary=True))
     os.replace(tmp, path)
+
+
+def merge_captions(posts):
+    """TG 里「转发/发图 + 附加留言」会生成同秒相邻的两条消息：图（相册）/转发一条、纯文字留言一条。
+    在网页朋友圈里把它们合成同一条（图片帖带上后面的留言），不拆成两条动态。"""
+    out = []
+    skip = set()
+    for i, p in enumerate(posts):
+        if p["id"] in skip:
+            continue
+        nxt = posts[i + 1] if i + 1 < len(posts) else None
+        if (nxt and p["date"] and nxt["date"]
+                and abs((datetime.fromisoformat(p["date"]) - datetime.fromisoformat(nxt["date"])).total_seconds()) <= 2
+                and nxt["text_html"] and not nxt["photos"] and not nxt["media_link"]):
+            if p["photos"] and not p["text_html"]:
+                p = dict(p, text_html=nxt["text_html"], text=nxt["text"], caption_id=nxt["id"])
+                skip.add(nxt["id"])
+            elif p["forwarded"] and not p["photos"]:
+                p = dict(p, text_html=p["text_html"] + '<div class="cmt">' + nxt["text_html"] + "</div>",
+                         text=p["text"] + "\n" + nxt["text"], caption_id=nxt["id"])
+                skip.add(nxt["id"])
+        out.append(p)
+    return out
 
 
 def load_posts():
@@ -262,6 +286,7 @@ def sync(full=False):
         final = posts
 
     ordered = [final[k] for k in sorted(final)]
+    ordered = merge_captions(ordered)
     # 媒体文件清理（只清没人引用的，删帖后随之清掉）
     if complete or full:
         used = set()
@@ -307,6 +332,7 @@ main{flex:1}
 .cnt a{color:inherit;text-decoration:underline;text-decoration-color:var(--lu);text-underline-offset:2px}
 .cnt a:hover{text-decoration-color:var(--fg)}
 .cnt blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--border);color:var(--mfg)}
+.cnt .cmt{margin-top:10px;padding-top:8px;border-top:1px solid var(--border)}
 .cnt pre,.cnt code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:var(--muted);border-radius:6px}
 .cnt pre{padding:10px 12px;overflow:auto;white-space:pre}
 .cnt code{padding:1px 5px}

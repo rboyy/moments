@@ -5,7 +5,8 @@
   "text_html": "我对AI的恐惧是你让我用 然后又拿走他\n「我非常害怕闭关锁国收 token 税，这个东西真正用起来就跟水电一样，我非常害怕对他产生依赖，所以现在让 ai 写的东西尽量让他固定下来，但我也清楚，ai 真正重要的东西就是固定不下来的那些决策。」",
   "text": "我对AI的恐惧是你让我用 然后又拿走他\n「我非常害怕闭关锁国收 token 税，这个东西真正用起来就跟水电一样，我非常害怕对他产生依赖，所以现在让 ai 写的东西尽量让他固定下来，但我也清楚，ai 真正重要的东西就是固定不下来的那些决策。」",
   "photos": [],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 14,
@@ -15,7 +16,8 @@
   "photos": [
    "media/14_0.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 15,
@@ -25,7 +27,8 @@
   "photos": [
    "media/15_0.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 18,
@@ -33,7 +36,8 @@
   "text_html": "你的首要原则是不要骗自己，因为你是最容易被自己骗的人。\n-- 著名物理学家<a href=\"https://louwrentius.com/i-think-you-might-be-fooling-yourself-with-ai.html\" rel=\"noopener\" target=\"_blank\"><u>理查德·费曼</u></a>，1974年加州理工学院毕业典礼演讲\n\n当你意识到你自己骗过自己的时候，大概就看清了一切",
   "text": "你的首要原则是不要骗自己，因为你是最容易被自己骗的人。\n-- 著名物理学家理查德·费曼，1974年加州理工学院毕业典礼演讲\n\n当你意识到你自己骗过自己的时候，大概就看清了一切",
   "photos": [],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 19,
@@ -43,23 +47,18 @@
   "photos": [
    "media/19_0.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 20,
   "date": "2026-12-20T22:43:59+00:00",
-  "text_html": "自动化反演理论\n\n爆炸时，离爆心最近的部分被炸得最远，这种内外顺序翻转是大自然对物体进行的几何反演（Geometric inversion），反演公式表达：d&#x27; = r² / d。\n\n现在我提出人机交互的几何反演理论，自动化反演：即那些现在离你越近、反应/ 交互越剧烈的行动，最终会变得自动化/ 智能，离你越间接、越远，直至无关。理解这个，你就能彻底信任自动化和机器智能，彻底释放生产力。有时候只需要 1 个意识，而这个意识我不止 1 次提到。\n\nLex Fridman 最近 #503 期播客采访几位数学家也提到个理论：全解决公理（solved axiom），即认为人 + AI 合作能解决的数学问题，AI 也能独自解决。这完全是自动化反演的 snippet，那些我们认为和 AI 最傲慢最密不可分的 human taste + 虫群思维协奏，终变成 AI 独奏表演。远处的东西也会往中心坍缩，这是鲍德里亚提出的内爆（implosion），信息越多意义越少，边界消失。这也是自动化反演， 最终从人的边界重映到 AI 边界。\n\n自动化反演渗出的是进化论底色。AI 是新的人类。人类本质是人造的（artificial by nature）。人是自我的伟大试验者。\n\n#Thought",
-  "text": "自动化反演理论\n\n爆炸时，离爆心最近的部分被炸得最远，这种内外顺序翻转是大自然对物体进行的几何反演（Geometric inversion），反演公式表达：d' = r² / d。\n\n现在我提出人机交互的几何反演理论，自动化反演：即那些现在离你越近、反应/ 交互越剧烈的行动，最终会变得自动化/ 智能，离你越间接、越远，直至无关。理解这个，你就能彻底信任自动化和机器智能，彻底释放生产力。有时候只需要 1 个意识，而这个意识我不止 1 次提到。\n\nLex Fridman 最近 #503 期播客采访几位数学家也提到个理论：全解决公理（solved axiom），即认为人 + AI 合作能解决的数学问题，AI 也能独自解决。这完全是自动化反演的 snippet，那些我们认为和 AI 最傲慢最密不可分的 human taste + 虫群思维协奏，终变成 AI 独奏表演。远处的东西也会往中心坍缩，这是鲍德里亚提出的内爆（implosion），信息越多意义越少，边界消失。这也是自动化反演， 最终从人的边界重映到 AI 边界。\n\n自动化反演渗出的是进化论底色。AI 是新的人类。人类本质是人造的（artificial by nature）。人是自我的伟大试验者。\n\n#Thought",
+  "text_html": "自动化反演理论\n\n爆炸时，离爆心最近的部分被炸得最远，这种内外顺序翻转是大自然对物体进行的几何反演（Geometric inversion），反演公式表达：d&#x27; = r² / d。\n\n现在我提出人机交互的几何反演理论，自动化反演：即那些现在离你越近、反应/ 交互越剧烈的行动，最终会变得自动化/ 智能，离你越间接、越远，直至无关。理解这个，你就能彻底信任自动化和机器智能，彻底释放生产力。有时候只需要 1 个意识，而这个意识我不止 1 次提到。\n\nLex Fridman 最近 #503 期播客采访几位数学家也提到个理论：全解决公理（solved axiom），即认为人 + AI 合作能解决的数学问题，AI 也能独自解决。这完全是自动化反演的 snippet，那些我们认为和 AI 最傲慢最密不可分的 human taste + 虫群思维协奏，终变成 AI 独奏表演。远处的东西也会往中心坍缩，这是鲍德里亚提出的内爆（implosion），信息越多意义越少，边界消失。这也是自动化反演， 最终从人的边界重映到 AI 边界。\n\n自动化反演渗出的是进化论底色。AI 是新的人类。人类本质是人造的（artificial by nature）。人是自我的伟大试验者。\n\n#Thought<div class=\"cmt\">Ai新人类<i><b>🙈</b></i></div>",
+  "text": "自动化反演理论\n\n爆炸时，离爆心最近的部分被炸得最远，这种内外顺序翻转是大自然对物体进行的几何反演（Geometric inversion），反演公式表达：d' = r² / d。\n\n现在我提出人机交互的几何反演理论，自动化反演：即那些现在离你越近、反应/ 交互越剧烈的行动，最终会变得自动化/ 智能，离你越间接、越远，直至无关。理解这个，你就能彻底信任自动化和机器智能，彻底释放生产力。有时候只需要 1 个意识，而这个意识我不止 1 次提到。\n\nLex Fridman 最近 #503 期播客采访几位数学家也提到个理论：全解决公理（solved axiom），即认为人 + AI 合作能解决的数学问题，AI 也能独自解决。这完全是自动化反演的 snippet，那些我们认为和 AI 最傲慢最密不可分的 human taste + 虫群思维协奏，终变成 AI 独奏表演。远处的东西也会往中心坍缩，这是鲍德里亚提出的内爆（implosion），信息越多意义越少，边界消失。这也是自动化反演， 最终从人的边界重映到 AI 边界。\n\n自动化反演渗出的是进化论底色。AI 是新的人类。人类本质是人造的（artificial by nature）。人是自我的伟大试验者。\n\n#Thought\nAi新人类🙈",
   "photos": [],
-  "media_link": false
- },
- {
-  "id": 21,
-  "date": "2026-12-20T22:43:59+00:00",
-  "text_html": "Ai新人类<i><b>🙈</b></i>",
-  "text": "Ai新人类🙈",
-  "photos": [],
-  "media_link": false
+  "media_link": false,
+  "forwarded": true,
+  "caption_id": 21
  },
  {
   "id": 22,
@@ -69,7 +68,8 @@
   "photos": [
    "media/22_0.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 23,
@@ -82,7 +82,8 @@
    "media/23_2.jpg",
    "media/23_3.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 28,
@@ -94,28 +95,23 @@
    "media/28_1.jpg",
    "media/28_2.jpg"
   ],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false
  },
  {
   "id": 38,
   "date": "2026-12-21T12:30:06+00:00",
-  "text_html": "",
-  "text": "",
+  "text_html": "选择困难症有救了，从自动抢券到自动找商品。\n\n会代码是人，能生成代码是神<i><b>😘</b></i>",
+  "text": "选择困难症有救了，从自动抢券到自动找商品。\n\n会代码是人，能生成代码是神😘",
   "photos": [
    "media/38_0.jpg",
    "media/38_1.jpg",
    "media/38_2.jpg",
    "media/38_3.jpg"
   ],
-  "media_link": false
- },
- {
-  "id": 42,
-  "date": "2026-12-21T12:30:06+00:00",
-  "text_html": "选择困难症有救了，从自动抢券到自动找商品。\n\n会代码是人，能生成代码是神<i><b>😘</b></i>",
-  "text": "选择困难症有救了，从自动抢券到自动找商品。\n\n会代码是人，能生成代码是神😘",
-  "photos": [],
-  "media_link": false
+  "media_link": false,
+  "forwarded": false,
+  "caption_id": 42
  },
  {
   "id": 43,
@@ -123,6 +119,7 @@
   "text_html": "pdd_grab_scripts.zip（2 个抢券脚本）",
   "text": "pdd_grab_scripts.zip（2 个抢券脚本）",
   "photos": [],
-  "media_link": false
+  "media_link": false,
+  "forwarded": true
  }
 ]
