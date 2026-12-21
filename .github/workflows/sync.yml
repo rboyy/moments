@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: "全量重建（清理已删除的帖子和孤儿图片）"
+        description: "忽略本地数据重新抓取全部帖子（普通同步也会清理已删帖子）"
         type: boolean
         default: false
 

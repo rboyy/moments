@@ -2,8 +2,8 @@
 """同步 Telegram 公开频道 → 静态网页（无第三方依赖，仅标准库）。
 
 用法:
-  python3 sync.py          # 增量同步
-  python3 sync.py --full   # 全量重建（也会清理已删除的帖子）
+  python3 sync.py          # 同步（新增、更新、删除 TG 上已删的帖子，都会同步）
+  python3 sync.py --full   # 忽略本地数据重新抓取全部帖子
 """
 import html
 import json
@@ -137,6 +137,21 @@ def parse_page(page_html):
     return out
 
 
+def next_cursor(page_html):
+    """页面上的「更早消息」游标（t.me/s 用 before 翻页）；没有就是翻到头了。"""
+    for tag in re.findall(r"<a\b[^>]*>", page_html):
+        if "tme_messages_more" in tag:
+            m = re.search(r'data-before="(\d+)"', tag) or re.search(r"before=(\d+)", tag)
+            if m:
+                return int(m.group(1))
+    for tag in re.findall(r"<link\b[^>]*>", page_html):
+        if 'rel="prev"' in tag:
+            m = re.search(r"before=(\d+)", tag)
+            if m:
+                return int(m.group(1))
+    return None
+
+
 MEDIA_HINTS = ("tgme_widget_message_video_player", "tgme_widget_message_video_wrap",
                "tgme_widget_message_video_thumb", "tgme_widget_message_document",
                "tgme_widget_message_voice", "tgme_widget_message_roundvideo",
@@ -194,12 +209,18 @@ def sync(full=False):
     before = None
     seen_ids = set()
     pages = 0
+    cursors = set()
+    complete = False  # 是否翻到了频道最早一条（翻完整才能判断哪些帖被删了）
     while pages < 200:
         pages += 1
         url = page_url if before is None else f"{page_url}?before={before}"
         page = fetch(url)
         items = parse_page(page)
+        nxt = next_cursor(page)
         if not items:
+            # 首页为空可能是抓取异常，不当作频道清空
+            if pages > 1:
+                complete = True
             break
         new_on_page = [i for i, _ in items if i not in seen_ids]
         if not new_on_page:
@@ -227,24 +248,22 @@ def sync(full=False):
             m.pop("photos_raw", None)
             if m["text_html"] or local or m["media_link"]:
                 posts[mid] = m
-        oldest = min(i for i, _ in items)
-        if not full:
-            # 增量：本页已碰到已有帖子就停
-            if any(i in existing for i, _ in items) or len(items) < 15:
-                break
-        before = oldest
-        if len(items) < 15:  # 到头了
+        # 翻页以页面自己给的「更早消息」游标为准（删过帖的频道一页可能不足 15 条）
+        if nxt is None or nxt in cursors:
+            complete = True
             break
+        cursors.add(nxt)
+        before = nxt
 
-    # full：清理已删除的帖子
-    if full:
+    # 翻完整（或 --full）：以本次抓到的 id 为准，TG 里删掉的帖子同步删掉
+    if complete or full:
         final = {mid: posts[mid] for mid in seen_ids if mid in posts}
     else:
         final = posts
 
     ordered = [final[k] for k in sorted(final)]
-    # 媒体文件清理（full 时）
-    if full:
+    # 媒体文件清理（只清没人引用的，删帖后随之清掉）
+    if complete or full:
         used = set()
         for p in ordered:
             for rel in p["photos"]:
@@ -295,7 +314,7 @@ main{flex:1}
 .cnt tg-spoiler:hover{color:var(--fg);background:transparent}
 .imgs{margin:12px 0 4px;display:flex;gap:8px;overflow-x:auto;border-radius:var(--radius);scrollbar-width:none}
 .imgs::-webkit-scrollbar{display:none}
-.imgs img{flex:0 0 auto;display:block;width:min(100%,28rem);max-height:min(70vh,28rem);object-fit:contain;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);cursor:zoom-in;transition:transform .3s,opacity .3s}
+.imgs img{flex:0 0 auto;align-self:flex-start;display:block;width:auto;height:auto;max-width:min(100%,28rem);max-height:min(70vh,28rem);border:1px solid var(--border);border-radius:var(--radius);cursor:zoom-in;transition:transform .3s,opacity .3s}
 .imgs img:hover{transform:scale(1.05);opacity:.95}
 .media-link{display:inline-block;margin-top:10px;font-size:13px;color:inherit;text-decoration:underline;text-decoration-color:var(--lu);text-underline-offset:2px}
 .cmt-btn{display:inline-block;margin-top:10px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 10px;font:500 12px/1.5 inherit;font-family:inherit;color:var(--fg);background:var(--bg);cursor:pointer}

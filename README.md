@@ -7,11 +7,11 @@ Telegram 频道 [@rboyy_moments](https://t.me/rboyy_moments) 的网页版「朋�
 
 ## 怎么发
 
-在 Telegram 里往频道发文字/图片就行。网页每 15 分钟同步一次。
+在 Telegram 里往频道发文字/图片就行。网页每 5 分钟左右同步一次。
 
 - 图片会下载进 `media/` 并存进仓库（Telegram 的图片直链几小时就过期，必须本地化）。
 - 视频/文件/贴纸不下载，网页上给一个跳转 Telegram 的链接。
-- 删帖/改帖：全量重建（Actions → sync → Run workflow → 勾 full）后才会反映。
+- 删帖/改帖：同步时自动反映（每次同步都会翻完整频道，TG 上删掉的帖子和图片会一起删掉；改帖内容也会更新）。
 
 ## 评论
 
