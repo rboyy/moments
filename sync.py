@@ -348,6 +348,9 @@ main{flex:1}
 .cmts.open{display:block}
 .cmts .giscus{min-height:60px}
 .empty{text-align:center;color:var(--mfg);padding:60px 0}
+.back{padding:12px 16px 0;font-size:13px}
+.back a{color:var(--mfg);text-decoration:none}
+.back a:hover{text-decoration:underline}
 footer{padding:16px;border-top:1px solid var(--border);text-align:center;color:var(--mfg);font-size:13px}
 footer a{color:inherit;text-decoration:none}
 footer a:hover{text-decoration:underline}
@@ -378,7 +381,7 @@ JS = """
     if(d<30)return d+' 天前';
     return null;
   }
-  document.querySelectorAll('time[datetime]').forEach(function(el){
+  document.querySelectorAll('time[datetime][data-rel]').forEach(function(el){
     var r=rel(el.getAttribute('datetime'));if(r)el.textContent=r;
   });
 
@@ -411,37 +414,71 @@ def fmt_bj(iso):
     return dt
 
 
+def post_url(p):
+    return f"{SITE_URL}p/{p['id']}/"
+
+
+def post_title(p):
+    """帖子标题：正文第一行（跳过纯链接行），没有文字就用「图片」。"""
+    for line in p["text"].splitlines():
+        s = line.strip()
+        if s and not re.fullmatch(r"https?://\S+", s):
+            return s[:40] + ("…" if len(s) > 40 else "")
+    return "图片"
+
+
+def post_desc(p):
+    """meta description：正文压成一行，最多 120 字。"""
+    s = re.sub(r"\s+", " ", p["text"]).strip()
+    if not s:
+        s = f"{post_title(p)}，{SITE_TITLE}的图片动态。"
+    return s[:120] + ("…" if len(s) > 120 else "")
+
+
 def render(posts):
     os.makedirs(SITE_DIR, exist_ok=True)
     # 把用到的图片复制进 site/media（部署产物是 site 目录）
     site_media = os.path.join(SITE_DIR, "media")
     shutil.rmtree(site_media, ignore_errors=True)
     os.makedirs(site_media, exist_ok=True)
+    # 每次重写详情页，已删帖子的旧页面随之清掉
+    site_posts = os.path.join(SITE_DIR, "p")
+    shutil.rmtree(site_posts, ignore_errors=True)
     for p in posts:
         for rel in p["photos"]:
             src = os.path.join(HERE, rel)
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(site_media, os.path.basename(rel)))
-    items = []
-    for p in reversed(posts):  # 最新在前
+
+    giscus_js = JS.replace("__GISCUS__", json.dumps(GISCUS, ensure_ascii=False))
+
+    def article_html(p, prefix, link_time):
+        """一条动态的 HTML。prefix 是相对站点根的路径前缀（列表页 ''，详情页 '../../'）。"""
         dt = fmt_bj(p["date"])
         abs_time = f"{dt.year}-{dt.month:02d}-{dt.day:02d} {dt.hour:02d}:{dt.minute:02d}"
+        title = post_title(p)
         parts = [f'<article class="post" id="p{p["id"]}">']
-        parts.append(f'<a class="time" href="#p{p["id"]}"><time datetime="{p["date"]}" title="{abs_time}">{abs_time}</time></a>')
+        if link_time:
+            parts.append(f'<a class="time" href="{prefix}p/{p["id"]}/"><time datetime="{p["date"]}" data-rel="1" title="{abs_time}">{abs_time}</time></a>')
+        else:
+            parts.append(f'<span class="time"><time datetime="{p["date"]}" title="{abs_time}">{abs_time}</time></span>')
         if p["text_html"]:
             parts.append(f'<div class="cnt">{p["text_html"]}</div>')
         ph = p["photos"]
         if ph:
+            alt_text = html.escape(title if len(ph) == 1 else f"{title} 配图", quote=True)
             parts.append('<div class="imgs">')
             for rel in ph:
-                parts.append(f'<img src="{html.escape(rel)}" loading="lazy" alt="">')
+                parts.append(f'<img src="{prefix}{html.escape(rel)}" loading="lazy" alt="{alt_text}">')
             parts.append("</div>")
         if p["media_link"]:
             parts.append(f'<a class="media-link" href="{CHANNEL_URL}/{p["id"]}" target="_blank" rel="noopener">▶ 视频 / 附件 · 去 Telegram 看</a>')
         parts.append(f'<button class="cmt-btn" type="button" data-post="{p["id"]}">评论</button>')
         parts.append(f'<div class="cmts" id="c{p["id"]}"></div>')
         parts.append('</article>')
-        items.append("".join(parts))
+        return "".join(parts)
+
+    items = [article_html(p, "", True) for p in reversed(posts)]  # 最新在前
 
     body = "\n".join(items) if items else '<div class="empty">还没有动态</div>'
     page = f"""<!doctype html>
@@ -469,24 +506,104 @@ def render(posts):
 <footer>同步自 <a href="{CHANNEL_URL}" target="_blank" rel="noopener">@{CHANNEL}</a> · <a href="feed.xml">RSS</a></footer>
 </div>
 <div id="lb"><img src="" alt=""></div>
-<script>{JS.replace("__GISCUS__", json.dumps(GISCUS, ensure_ascii=False))}</script>
+<script>{giscus_js}</script>
 </body>
 </html>
 """
     with open(os.path.join(SITE_DIR, "index.html"), "w", encoding="utf-8") as f:
         f.write(page)
 
+    # 每条动态一个独立页面，方便 Google 单独收录：/moments/p/<id>/
+    for p in posts:
+        title = post_title(p)
+        desc = post_desc(p)
+        url = post_url(p)
+        dt = fmt_bj(p["date"])
+        img_abs = [SITE_URL + rel for rel in p["photos"]]
+        ld = {
+            "@context": "https://schema.org",
+            "@type": "BlogPosting",
+            "url": url,
+            "mainEntityOfPage": {"@type": "WebPage", "@id": url},
+            "headline": f"{title} · {SITE_TITLE}"[:110],
+            "description": desc,
+            "datePublished": dt.isoformat(),
+            "dateModified": dt.isoformat(),
+            "inLanguage": "zh-CN",
+            "author": {"@type": "Person", "name": "RBoy", "url": BLOG_URL},
+            "publisher": {"@type": "Person", "name": "RBoy", "url": BLOG_URL},
+        }
+        if img_abs:
+            ld["image"] = img_abs
+        ld_json = json.dumps(ld, ensure_ascii=False).replace("</", "<\\/")
+        og_image = f'\n<meta property="og:image" content="{html.escape(img_abs[0], quote=True)}">' if img_abs else ""
+        detail = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)} · {html.escape(SITE_TITLE)}</title>
+<meta name="description" content="{html.escape(desc, quote=True)}">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="{html.escape(url, quote=True)}">
+<link rel="alternate" type="application/atom+xml" title="{html.escape(SITE_TITLE)}" href="../../feed.xml">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📍</text></svg>">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="{html.escape(SITE_TITLE)}">
+<meta property="og:title" content="{html.escape(title, quote=True)}">
+<meta property="og:description" content="{html.escape(desc, quote=True)}">
+<meta property="og:url" content="{html.escape(url, quote=True)}">{og_image}
+<meta property="article:published_time" content="{html.escape(p["date"], quote=True)}">
+<script type="application/ld+json">{ld_json}</script>
+<style>{CSS}</style>
+</head>
+<body>
+<div class="col">
+<header>
+<h1><a href="../../">{html.escape(SITE_TITLE)}</a></h1>
+<a href="{BLOG_URL}" target="_blank" rel="noopener"><span class="t1">{BLOG_LABEL}</span><span class="t2">{BLOG_HOVER}</span></a>
+</header>
+<main>
+<p class="back"><a href="../../">← 返回全部动态</a></p>
+{article_html(p, "../../", False)}
+<p class="back"><a href="../../">← 返回全部动态</a></p>
+</main>
+<footer>同步自 <a href="{CHANNEL_URL}" target="_blank" rel="noopener">@{CHANNEL}</a> · <a href="../../feed.xml">RSS</a></footer>
+</div>
+<div id="lb"><img src="" alt=""></div>
+<script>{giscus_js}</script>
+</body>
+</html>
+"""
+        d = os.path.join(site_posts, str(p["id"]))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
+            f.write(detail)
+
+    # sitemap.xml（部署为 /moments/sitemap.xml）：列表页 + 每条动态详情页
+    sm = ['<?xml version="1.0" encoding="UTF-8"?>',
+          '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    if posts:
+        sm.append(f'<url><loc>{html.escape(SITE_URL)}</loc><lastmod>{fmt_bj(posts[-1]["date"]).isoformat()}</lastmod></url>')
+        for p in reversed(posts):
+            sm.append(f'<url><loc>{html.escape(post_url(p))}</loc><lastmod>{fmt_bj(p["date"]).isoformat()}</lastmod></url>')
+    else:
+        sm.append(f'<url><loc>{html.escape(SITE_URL)}</loc></url>')
+    sm.append('</urlset>')
+    with open(os.path.join(SITE_DIR, "sitemap.xml"), "w", encoding="utf-8") as f:
+        f.write("\n".join(sm) + "\n")
+
     # Atom feed
     updated = fmt_bj(posts[-1]["date"]).isoformat() if posts else datetime.now(timezone.utc).astimezone(BJ).isoformat()
     entries = []
     for p in reversed(posts):
         dt = fmt_bj(p["date"])
-        title = (p["text"].strip().split("\n")[0] if p["text"].strip() else "图片").strip()[:40] or "动态"
+        title = post_title(p)
         content = p["text_html"]
         for rel in p["photos"]:
-            content += f'<p><img src="{SITE_URL}{rel}" alt=""></p>'
+            content += f'<p><img src="{html.escape(SITE_URL + rel)}" alt=""></p>'
 
-        link = f"{SITE_URL}#p{p['id']}"
+        link = html.escape(post_url(p), quote=True)
         entries.append(
             f'<entry><title>{html.escape(title)}</title><link href="{link}"/><id>{link}</id>'
             f'<updated>{dt.isoformat()}</updated><content type="html">{html.escape(content)}</content></entry>')
