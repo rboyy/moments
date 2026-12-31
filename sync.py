@@ -1,30 +1,35 @@
 #!/usr/bin/env python3
-"""同步 Telegram 公开频道 → 静态网页（无第三方依赖，仅标准库）。
+"""同步 Telegram 公开频道到静态网页。
 
-用法:
-  python3 sync.py          # 同步（新增、更新、删除 TG 上已删的帖子，都会同步）
-  python3 sync.py --full   # 忽略本地数据重新抓取全部帖子
+仅使用 Python 标准库。抓取、媒体缓存、状态持久化和站点发布都可以在本地
+测试，真实同步仍通过 ``python3 sync.py`` 或 ``python3 sync.py --full``。
 """
+import argparse
+import hashlib
 import html
 import json
 import os
 import re
 import shutil
+import stat
 import sys
+import tempfile
 import time
+import urllib.parse
 import urllib.request
-from html.parser import HTMLParser
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from xml.etree import ElementTree
 
 CHANNEL = "rboyy_moments"
 SITE_TITLE = "瑞Boy的日常"
 SITE_DESC = "想说的话、随手拍的图，都发在 Telegram，网页自动同步。"
-SITE_URL = "https://rboyy.github.io/moments/"  # 结尾带 /
+SITE_URL = "https://rboyy.github.io/moments/"
 CHANNEL_URL = f"https://t.me/{CHANNEL}"
 BLOG_URL = "https://rboyy.github.io/"
 BLOG_LABEL = "RBoy Blog"
 BLOG_HOVER = "去看看瑞Boy的Blog"
-# Giscus 评论（复用博客的 GitHub Discussions 仓库，配置抄自博客）
 GISCUS = {
     "repo": "rboyy/giscus-",
     "repo-id": "R_kgDOSr_Htg",
@@ -40,30 +45,67 @@ GISCUS = {
     "loading": "lazy",
 }
 BJ = timezone(timedelta(hours=8))
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data", "posts.json")
+STATE = os.path.join(HERE, "data", "sync-state.json")
+MEDIA_FAILURES = os.path.join(HERE, "data", "media-failures.json")
 MEDIA_DIR = os.path.join(HERE, "media")
 SITE_DIR = os.path.join(HERE, "site")
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
+DEFAULT_WORKERS = 4
+DEFAULT_TIMEOUT = 30
+DEFAULT_RETRIES = 3
+DEFAULT_BACKOFF = 0.2
+# 小批量图片的线程调度开销高于串行校验，只有冷缓存的大批量校验才并行。
+PARALLEL_HASH_BYTES = 4 * 1024 * 1024
+
+MEDIA_HINTS = (
+    "tgme_widget_message_video_player", "tgme_widget_message_video_wrap",
+    "tgme_widget_message_video_thumb", "tgme_widget_message_document",
+    "tgme_widget_message_voice", "tgme_widget_message_roundvideo",
+    "tgme_widget_message_sticker", "tgme_widget_message_poll",
+    "tgme_widget_message_location", "tgme_widget_message_contact",
+    "tgme_widget_message_audio",
+)
 
 
-def fetch(url, binary=False, tries=3):
+class SyncError(RuntimeError):
+    """同步失败，调用方应保留上一版站点。"""
+
+
+class ParseError(SyncError):
+    """Telegram HTML 结构不符合预期。"""
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def fetch(url, binary=False, tries=DEFAULT_RETRIES, timeout=DEFAULT_TIMEOUT, backoff=DEFAULT_BACKOFF):
+    """带超时和退避的 HTTP GET。测试可替换此函数或使用本地假服务器。"""
     last = None
-    for i in range(tries):
+    tries = max(1, int(tries))
+    for attempt in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = r.read()
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
+            )
+            with urllib.request.urlopen(req, timeout=float(timeout)) as response:
+                data = response.read()
             return data if binary else data.decode("utf-8", "replace")
-        except Exception as e:  # noqa
-            last = e
-            time.sleep(2 + i * 3)
-    raise RuntimeError(f"fetch failed {url}: {last}")
+        except Exception as exc:  # noqa: BLE001 - retry every transport failure
+            last = exc
+            if hasattr(exc, "close"):
+                exc.close()
+            if attempt + 1 < tries:
+                time.sleep(max(0.0, float(backoff)) * (2 ** attempt))
+    raise SyncError(f"fetch failed {url}: {last}")
 
 
 class MsgTextParser(HTMLParser):
-    """Telegram 消息 HTML → 精简 HTML（只留基本格式、链接、代码）。"""
+    """Telegram 消息 HTML 到精简 HTML，只保留安全白名单。"""
+
     KEEP = {"b", "strong", "i", "em", "u", "s", "del", "code", "pre", "blockquote"}
 
     def __init__(self):
@@ -72,24 +114,23 @@ class MsgTextParser(HTMLParser):
         self.a = []
 
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
+        attrs = dict(attrs)
         if tag == "br":
             self.out.append("\n")
         elif tag == "a":
-            href = a.get("href", "")
+            href = attrs.get("href", "")
             if href.startswith(("http://", "https://")):
-                self.out.append('<a href="%s" rel="noopener" target="_blank">' % html.escape(href, quote=True))
+                self.out.append(
+                    '<a href="%s" rel="noopener" target="_blank">'
+                    % html.escape(href, quote=True)
+                )
                 self.a.append(True)
-            else:  # 频道内的 #标签 链接等 → 纯文本
+            else:
                 self.a.append(False)
         elif tag in self.KEEP:
-            if tag == "blockquote":
-                self.out.append("<blockquote>")
-            else:
-                self.out.append(f"<{tag}>")
+            self.out.append("<blockquote>" if tag == "blockquote" else f"<{tag}>")
         elif tag == "tg-spoiler":
             self.out.append("<tg-spoiler>")
-        # 其余（div/span/tg-emoji/i.emoji 等）忽略标签，保留内容
 
     def handle_endtag(self, tag):
         if tag == "a":
@@ -105,206 +146,809 @@ class MsgTextParser(HTMLParser):
 
 
 def parse_text(fragment):
-    p = MsgTextParser()
-    p.feed(fragment)
-    return "".join(p.out).strip()
+    if "<" not in fragment and "&" not in fragment:
+        return html.escape(fragment).strip()
+    parser = MsgTextParser()
+    parser.feed(fragment)
+    parser.close()
+    return "".join(parser.out).strip()
 
 
 def extract_div(block, cls):
-    """按 class 找 div 并做标签配对，返回其内部 HTML。"""
-    m = re.search(r'<div[^>]*class="[^"]*' + re.escape(cls) + r'[^"]*"[^>]*>', block)
-    if not m:
+    """按 class 找 div 并做标签配对，返回内部 HTML。"""
+    match = re.search(
+        r"<div\b[^>]*\bclass\s*=\s*[\"'][^\"']*\b%s\b[^\"']*[\"'][^>]*>"
+        % re.escape(cls),
+        block,
+        re.I,
+    )
+    if not match:
         return None
-    start = m.end()
+    start = match.end()
     depth = 1
-    for t in re.finditer(r"<div\b|</div>", block[start:]):
-        depth += 1 if t.group(0) == "<div" else -1
+    for token in re.finditer(r"<div\b|</div\s*>", block[start:], re.I):
+        depth += 1 if token.group(0).lower().startswith("<div") else -1
         if depth == 0:
-            return block[start:start + t.start()]
-    return block[start:]
+            return block[start : start + token.start()]
+    raise ParseError(f"未闭合的 {cls} 容器")
 
 
 def parse_page(page_html):
-    """解析 t.me/s 页面，返回 [(id, raw_block)]。"""
-    markers = [m for m in re.finditer(r'<div class="tgme_widget_message\b[^"]*"[^>]*data-post="%s/(\d+)"' % CHANNEL, page_html)]
+    """解析 t.me/s 页面，返回 ``[(id, raw_block)]``。"""
+    if not isinstance(page_html, str) or not page_html.strip():
+        raise ParseError("Telegram 页面为空")
+    # Telegram 目前使用双引号，兼容单引号和属性顺序变化。
+    marker_re = re.compile(
+        r"<div\b(?=[^>]*\bclass\s*=\s*[\"'][^\"']*\btgme_widget_message\b[^\"']*[\"'])"
+        r"(?=[^>]*\bdata-post\s*=\s*[\"']" + re.escape(CHANNEL) + r"/(\d+)[\"'])[^>]*>",
+        re.I,
+    )
+    markers = list(marker_re.finditer(page_html))
+    if not markers:
+        lower = page_html.lower()
+        if "tgme_channel_history" in lower:
+            return []
+        raise ParseError("Telegram 页面结构异常，找不到消息容器")
     out = []
-    for i, m in enumerate(markers):
-        end = markers[i + 1].start() if i + 1 < len(markers) else len(page_html)
-        block = page_html[m.start():end]
-        if "service_message" in m.group(0):
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(page_html)
+        block = page_html[marker.start() : end]
+        attrs = marker.group(0)
+        if re.search(r"\bservice_message\b", attrs):
             continue
-        out.append((int(m.group(1)), block))
+        out.append((int(marker.group(1)), block))
+    if not out and markers:
+        raise ParseError("Telegram 页面只包含无法解析的服务消息")
     return out
 
 
 def next_cursor(page_html):
-    """页面上的「更早消息」游标（t.me/s 用 before 翻页）；没有就是翻到头了。"""
-    for tag in re.findall(r"<a\b[^>]*>", page_html):
-        if "tme_messages_more" in tag:
-            m = re.search(r'data-before="(\d+)"', tag) or re.search(r"before=(\d+)", tag)
-            if m:
-                return int(m.group(1))
-    for tag in re.findall(r"<link\b[^>]*>", page_html):
-        if 'rel="prev"' in tag:
-            m = re.search(r"before=(\d+)", tag)
-            if m:
-                return int(m.group(1))
+    """读取 t.me/s 的 before 游标。"""
+    anchors = re.findall(r"<a\b[^>]*>", page_html, re.I) if "tme_messages_more" in page_html else ()
+    for tag in anchors:
+        if "tme_messages_more" in tag and re.search(r"\btme_messages_more\b", tag):
+            match = re.search(r"data-before\s*=\s*[\"']?(\d+)", tag, re.I) or re.search(
+                r"[?&]before=(\d+)", tag, re.I
+            )
+            if match:
+                return int(match.group(1))
+    for tag in re.findall(r"<link\b[^>]*>", page_html, re.I):
+        if re.search(r"rel\s*=\s*[\"']prev[\"']", tag, re.I):
+            match = re.search(r"[?&]before=(\d+)", tag, re.I)
+            if match:
+                return int(match.group(1))
     return None
 
 
-MEDIA_HINTS = ("tgme_widget_message_video_player", "tgme_widget_message_video_wrap",
-               "tgme_widget_message_video_thumb", "tgme_widget_message_document",
-               "tgme_widget_message_voice", "tgme_widget_message_roundvideo",
-               "tgme_widget_message_sticker", "tgme_widget_message_poll",
-               "tgme_widget_message_location", "tgme_widget_message_contact",
-               "tgme_widget_message_audio")
-
-
 def parse_block(mid, block):
-    msg = {"id": mid, "date": None, "text_html": "", "text": "", "photos": [], "media_link": False,
-           "forwarded": "tgme_widget_message_forwarded_from" in block}
-    m = re.search(r'<time datetime="([^"]+)"', block)
-    if m:
-        msg["date"] = datetime.fromisoformat(m.group(1)).astimezone(timezone.utc).isoformat()
+    msg = {
+        "id": mid,
+        "date": None,
+        "text_html": "",
+        "text": "",
+        "photos": [],
+        "media_link": False,
+        "forwarded": "tgme_widget_message_forwarded_from" in block,
+    }
+    match = re.search(r"<time\b[^>]*\bdatetime\s*=\s*([\"'])(.*?)\1", block, re.I)
+    if not match:
+        raise ParseError(f"帖子 {mid} 缺少时间字段")
+    try:
+        msg["date"] = datetime.fromisoformat(match.group(2).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+    except ValueError as exc:
+        raise ParseError(f"帖子 {mid} 时间字段无效") from exc
     inner = extract_div(block, "tgme_widget_message_text")
-    if inner:
+    if inner is not None:
         msg["text_html"] = parse_text(inner)
         plain = re.sub(r"<[^>]+>", "", msg["text_html"])
         msg["text"] = html.unescape(plain)
-    if msg["text_html"] == "" and any(h in block for h in MEDIA_HINTS):
+    if not msg["text_html"] and any(h in block for h in MEDIA_HINTS):
         msg["media_link"] = True
     photos = []
-    for tag in re.finditer(r'<a[^>]*class="[^"]*tgme_widget_message_photo_wrap[^"]*"[^>]*>', block):
-        u = re.search(r"url\('([^']+)'\)", tag.group(0))
-        if u:
-            url = u.group(1)
+    for tag_match in re.finditer(
+        r"<a\b[^>]*\bclass\s*=\s*[\"'][^\"']*\btgme_widget_message_photo_wrap\b[^\"']*[\"'][^>]*>",
+        block,
+        re.I,
+    ):
+        tag = tag_match.group(0)
+        url_match = re.search(r"url\(\s*['\"]?([^'\")]+)", tag, re.I)
+        if url_match:
+            url = html.unescape(url_match.group(1))
             if url.startswith("//"):
                 url = "https:" + url
-            photos.append(url)
+            if url.startswith(("http://", "https://")):
+                photos.append(url)
     msg["photos"] = photos
     return msg
 
 
-def download_photo(url, path):
-    tmp = path + ".part"
-    with open(tmp, "wb") as f:
-        f.write(fetch(url, binary=True))
-    os.replace(tmp, path)
-
-
 def merge_captions(posts):
-    """TG 里「转发/发图 + 附加留言」会生成同秒相邻的两条消息：图（相册）/转发一条、纯文字留言一条。
-    在网页朋友圈里把它们合成同一条（图片帖带上后面的留言），不拆成两条动态。"""
+    """合并同秒相邻的发图/转发与附加留言，保持既有显示规则。"""
     out = []
     skip = set()
-    for i, p in enumerate(posts):
-        if p["id"] in skip:
+    for index, post in enumerate(posts):
+        if post["id"] in skip:
             continue
-        nxt = posts[i + 1] if i + 1 < len(posts) else None
-        if (nxt and p["date"] and nxt["date"]
-                and abs((datetime.fromisoformat(p["date"]) - datetime.fromisoformat(nxt["date"])).total_seconds()) <= 2
-                and nxt["text_html"] and not nxt["photos"] and not nxt["media_link"]):
-            if p["photos"] and not p["text_html"]:
-                p = dict(p, text_html=nxt["text_html"], text=nxt["text"], caption_id=nxt["id"])
+        nxt = posts[index + 1] if index + 1 < len(posts) else None
+        if (
+            nxt
+            and (post["photos"] or post["forwarded"])
+            and nxt["text_html"]
+            and not nxt["photos"]
+            and not nxt["media_link"]
+            and post["date"]
+            and nxt["date"]
+            and abs((datetime.fromisoformat(post["date"]) - datetime.fromisoformat(nxt["date"])).total_seconds()) <= 2
+        ):
+            if post["photos"] and not post["text_html"]:
+                post = dict(post, text_html=nxt["text_html"], text=nxt["text"], caption_id=nxt["id"])
                 skip.add(nxt["id"])
-            elif p["forwarded"] and not p["photos"]:
-                p = dict(p, text_html=p["text_html"] + '<div class="cmt">' + nxt["text_html"] + "</div>",
-                         text=p["text"] + "\n" + nxt["text"], caption_id=nxt["id"])
+            elif post["forwarded"] and not post["photos"]:
+                post = dict(
+                    post,
+                    text_html=post["text_html"] + '<div class="cmt">' + nxt["text_html"] + "</div>",
+                    text=post["text"] + "\n" + nxt["text"],
+                    caption_id=nxt["id"],
+                )
                 skip.add(nxt["id"])
-        out.append(p)
+        out.append(post)
     return out
 
 
+def read_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def load_posts():
-    if not os.path.exists(DATA):
-        return {}
-    with open(DATA, encoding="utf-8") as f:
-        return {p["id"]: p for p in json.load(f)}
+    value = read_json(DATA, [])
+    if not isinstance(value, list):
+        raise SyncError("data/posts.json 格式错误")
+    return {int(post["id"]): post for post in value}
 
 
-def sync(full=False):
-    os.makedirs(MEDIA_DIR, exist_ok=True)
-    existing = {} if full else load_posts()
-    # full 模式也要保留已下载的媒体文件（旧帖的图片链接会过期）
-    known_media_posts = load_posts()
-    posts = dict(existing)
+def load_state():
+    value = read_json(STATE, {})
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("posts", {}), dict)
+        or not isinstance(value.get("media", {}), dict)
+        or not isinstance(value.get("media_info", {}), dict)
+    ):
+        raise ValueError("sync-state.json 格式错误")
+    if any(not isinstance(url, str) or not isinstance(rel, str) for url, rel in value.get("media", {}).items()):
+        raise ValueError("sync-state.json media 映射格式错误")
+    for info in value.get("media_info", {}).values():
+        if not isinstance(info, dict):
+            raise ValueError("sync-state.json media_info 格式错误")
+        if "size" in info:
+            try:
+                int(info["size"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("sync-state.json media size 格式错误") from exc
+    return value
 
+
+def atomic_write(path, payload, *, durable=True):
+    """仅在内容变化时写入，使用同目录临时文件和原子替换。"""
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    encoded = payload.encode("utf-8") if isinstance(payload, str) else payload
+    if os.path.exists(path):
+        with open(path, "rb") as old:
+            if old.read() == encoded:
+                return False
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded)
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return True
+
+
+def media_extension(url):
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path
+    ext = os.path.splitext(path)[1].lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,8}", ext or ""):
+        for values in urllib.parse.parse_qs(parsed.query).values():
+            if values:
+                candidate = os.path.splitext(urllib.parse.urlsplit(values[-1]).path)[1].lower()
+                if re.fullmatch(r"\.[a-z0-9]{1,8}", candidate or ""):
+                    ext = candidate
+                    break
+        else:
+            ext = ".jpg"
+    return ext
+
+
+def stable_media_name(url):
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:24] + media_extension(url)
+
+
+def checked_media(path, expected_sha256=None, expected_size=None, verified_stamp=None):
+    """一次检查同时返回校验用的摘要。只有本机已验证过的同一文件可免读。"""
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            return None
+        if expected_size is not None and info.st_size != int(expected_size):
+            return None
+        if expected_sha256 and verified_stamp and file_stamp(info) == verified_stamp:
+            digest = expected_sha256
+        else:
+            digest = file_sha256(path)
+            if expected_sha256 and digest != expected_sha256:
+                return None
+        return {"size": info.st_size, "sha256": digest, "downloaded": False}
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def media_is_valid(path, expected_sha256=None, expected_size=None):
+    return checked_media(path, expected_sha256, expected_size) is not None
+
+
+def download_photo(url, path, timeout=DEFAULT_TIMEOUT, retries=DEFAULT_RETRIES, backoff=DEFAULT_BACKOFF,
+                   expected_sha256=None, expected_size=None, *, checked=False):
+    """下载到同目录临时文件后原子替换，成功后返回本地文件摘要。"""
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    if not checked:
+        cached = checked_media(path, expected_sha256, expected_size)
+        if cached:
+            return cached
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".part", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            data = fetch(url, binary=True, tries=retries, timeout=timeout, backoff=backoff)
+            if not data:
+                raise SyncError("empty media response")
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "downloaded": True}
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def canonical_post(post):
+    return {
+        "id": int(post["id"]),
+        "date": post.get("date"),
+        "text_html": post.get("text_html", ""),
+        "text": post.get("text", ""),
+        "photos": list(post.get("photo_urls", post.get("photos", []))),
+        "media_link": bool(post.get("media_link")),
+        "forwarded": bool(post.get("forwarded")),
+        "caption_id": post.get("caption_id"),
+    }
+
+
+def post_hash(post):
+    payload = json.dumps(canonical_post(post), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def prepare_media(posts, old_state, workers, timeout, retries, backoff, dry_run=False, verified=None):
+    """把 URL 映射为稳定路径，并限制并发下载。"""
+    verified = verified or {}
+    old_state = old_state if isinstance(old_state, dict) else {}
+    old_media = old_state.get("media", {})
+    mappings = {}
+    for post in posts:
+        paths = []
+        for url in post.get("photos", []):
+            if url not in mappings:
+                old_rel = old_media.get(url)
+                name = os.path.basename(old_rel) if old_rel else stable_media_name(url)
+                mappings[url] = f"media/{name}"
+            paths.append(mappings[url])
+        post["photo_urls"] = post.get("photos", [])
+        post["photos"] = paths
+
+    results = {}
+    failures = []
+    old_media_info = old_state.get("media_info", {})
+    limit = max(1, min(int(workers), 4))
+
+    def check(item):
+        url, rel = item
+        name = os.path.basename(rel)
+        path = os.path.join(MEDIA_DIR, name)
+        expected = old_media_info.get(url, {})
+        info = checked_media(path, expected.get("sha256"), expected.get("size"), verified.get(name))
+        return url, rel, path, info
+
+    parallel = (
+        not verified and limit > 1 and len(mappings) > 1
+        and sum(int(old_media_info.get(url, {}).get("size", 0)) for url in mappings) >= PARALLEL_HASH_BYTES
+    )
+    # 线程池按需启动。并行校验和下载共享同一上限。
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        checks = pool.map(check, mappings.items()) if parallel else map(check, mappings.items())
+        pending = {}
+        for url, rel, path, info in checks:
+            if info:
+                results[url] = dict(info, path=rel)
+            elif dry_run:
+                results[url] = {"path": rel, "size": 0, "sha256": "", "downloaded": True}
+            else:
+                job = pool.submit(download_photo, url, path, timeout, retries, backoff, checked=True)
+                pending[job] = (url, rel)
+        for future in as_completed(pending):
+            url, rel = pending[future]
+            try:
+                results[url] = dict(future.result(), path=rel)
+            except Exception as exc:  # noqa: BLE001 - include in failure manifest
+                failures.append({"url": url, "path": rel, "error": str(exc)})
+    failures.sort(key=lambda item: item["url"])
+    return mappings, results, failures
+
+
+def cleanup_media(posts, complete, remove=True):
+    if not complete or not os.path.isdir(MEDIA_DIR):
+        return []
+    used = {os.path.basename(rel) for post in posts for rel in post.get("photos", [])}
+    removed = []
+    for filename in os.listdir(MEDIA_DIR):
+        path = os.path.join(MEDIA_DIR, filename)
+        if filename not in used and os.path.isfile(path):
+            removed.append(filename)
+            if remove:
+                try:
+                    os.remove(path)
+                except OSError:
+                    removed.pop()
+    return removed
+
+
+def fetch_pages(timeout, retries, backoff):
+    """每次都沿实际页面上的游标翻完历史。摘要只用于识别已解析过的完整输入。"""
     page_url = f"https://t.me/s/{CHANNEL}"
     before = None
-    seen_ids = set()
-    pages = 0
     cursors = set()
-    complete = False  # 是否翻到了频道最早一条（翻完整才能判断哪些帖被删了）
-    while pages < 200:
-        pages += 1
+    pages = []
+    digest = hashlib.sha256()
+    for _ in range(200):
         url = page_url if before is None else f"{page_url}?before={before}"
-        page = fetch(url)
+        page = fetch(url, timeout=timeout, tries=retries, backoff=backoff)
+        if not isinstance(page, str) or not page.strip():
+            raise ParseError("Telegram 页面为空")
+        pages.append(page)
+        encoded = page.encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        before = next_cursor(page)
+        if before is None:
+            return pages, digest.hexdigest()
+        if before in cursors:
+            raise SyncError("翻页游标重复，拒绝清理历史媒体")
+        cursors.add(before)
+    raise SyncError("翻页超过 200 页，疑似游标异常")
+
+
+def parse_history(pages):
+    seen_ids = set()
+    raw_posts = []
+    for index, page in enumerate(pages):
         items = parse_page(page)
-        nxt = next_cursor(page)
         if not items:
-            # 首页为空可能是抓取异常，不当作频道清空
-            if pages > 1:
-                complete = True
+            if index == 0 or index != len(pages) - 1:
+                raise ParseError("无法确认 Telegram 历史是否完整")
             break
-        new_on_page = [i for i, _ in items if i not in seen_ids]
-        if not new_on_page:
-            break
-        for mid, block in items:
-            if mid in seen_ids:
-                continue
+        new_items = [(mid, block) for mid, block in items if mid not in seen_ids]
+        if not new_items:
+            raise SyncError("翻页没有前进，拒绝把不完整页面当作频道真相")
+        for mid, block in new_items:
             seen_ids.add(mid)
-            m = parse_block(mid, block)
-            old = posts.get(mid) or (known_media_posts.get(mid))
-            photos = m["photos"]
-            local = []
-            for idx, pu in enumerate(photos):
-                rel = f"media/{mid}_{idx}.jpg"
-                dest = os.path.join(HERE, rel)
-                if os.path.exists(dest):
-                    local.append(rel)
-                else:
-                    try:
-                        download_photo(pu, dest)
-                        local.append(rel)
-                    except Exception as e:  # noqa
-                        print(f"  ! media {mid}_{idx} failed: {e}", file=sys.stderr)
-            m["photos"] = local
-            m.pop("photos_raw", None)
-            if m["text_html"] or local or m["media_link"]:
-                posts[mid] = m
-        # 翻页以页面自己给的「更早消息」游标为准（删过帖的频道一页可能不足 15 条）
-        if nxt is None or nxt in cursors:
-            complete = True
-            break
-        cursors.add(nxt)
-        before = nxt
+            raw_posts.append(parse_block(mid, block))
+    raw_posts.sort(key=lambda item: item["id"])
+    return merge_captions(raw_posts)
 
-    # 翻完整（或 --full）：以本次抓到的 id 为准，TG 里删掉的帖子同步删掉
-    if complete or full:
-        final = {mid: posts[mid] for mid in seen_ids if mid in posts}
+
+def fetch_posts(full=False, timeout=DEFAULT_TIMEOUT, retries=DEFAULT_RETRIES, backoff=DEFAULT_BACKOFF):
+    pages, _ = fetch_pages(timeout, retries, backoff)
+    return parse_history(pages), True, len(pages)
+
+
+def stored_post(post):
+    item = dict(post)
+    item.pop("photo_urls", None)
+    item.pop("content_hash", None)
+    return item
+
+
+def json_posts(posts):
+    clean = [stored_post(p) for p in sorted(posts, key=lambda p: int(p["id"]))]
+    return json.dumps(clean, ensure_ascii=False, indent=1) + "\n"
+
+
+def make_state(posts, media_map, media_info, failures=None, *, unchanged=None):
+    by_post = {}
+    for post in posts:
+        key = str(post["id"])
+        media = [{"url": url, "path": media_map[url]} for url in post.get("photo_urls", [])]
+        cached = unchanged.get(key) if unchanged else None
+        # 本地内容相同还需确认原始 URL 和顺序一致，才能复用内容摘要。
+        if cached and cached["media"] == media:
+            by_post[key] = cached
+        else:
+            by_post[key] = {"content_hash": post_hash(post), "media": media}
+    stable_media_info = {
+        url: {key: value for key, value in info.items() if key != "downloaded"}
+        for url, info in media_info.items()
+    }
+    return {
+        "version": 1,
+        "last_sync": utc_now(),
+        "posts": by_post,
+        "media": {url: media_map[url] for url in sorted(media_map)},
+        "media_info": {url: stable_media_info[url] for url in sorted(stable_media_info)},
+        "failed_media": failures or [],
+    }
+
+
+def validate_site(output_dir, posts):
+    index = os.path.join(output_dir, "index.html")
+    feed = os.path.join(output_dir, "feed.xml")
+    if not os.path.isfile(index) or not os.path.isfile(feed):
+        raise SyncError("站点输出缺少 index.html 或 feed.xml")
+    with open(index, encoding="utf-8") as handle:
+        index_html = handle.read()
+    with open(feed, encoding="utf-8") as handle:
+        feed_xml = handle.read()
+    if "<html" not in index_html.lower() or "<feed" not in feed_xml.lower():
+        raise SyncError("站点输出自检失败")
+    try:
+        ElementTree.fromstring(feed_xml)
+    except ElementTree.ParseError as exc:
+        raise SyncError("RSS 输出不是合法 XML") from exc
+    try:
+        sitemap = ElementTree.parse(os.path.join(output_dir, "sitemap.xml"))
+    except (OSError, ElementTree.ParseError) as exc:
+        raise SyncError("站点地图缺失或损坏") from exc
+    expected = {SITE_URL}
+    photos = set()
+    for post in posts:
+        mid = str(post["id"])
+        detail = os.path.join(output_dir, "p", mid, "index.html")
+        if not os.path.isfile(detail) or not os.path.getsize(detail):
+            raise SyncError(f"站点缺少详情页: {mid}")
+        expected.add(post_url(post))
+        photos.update(post.get("photos", []))
+    if {node.text for node in sitemap.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")} != expected:
+        raise SyncError("站点地图与帖子不一致")
+    for rel in photos:
+        if not os.path.isfile(os.path.join(output_dir, rel)):
+            raise SyncError(f"站点缺少媒体引用: {rel}")
+
+
+def directories_equal(left, right):
+    """回退比较先检查顶层 HTML、Atom，再按需比较媒体，限制读取内存。"""
+    if not os.path.isdir(right) or os.path.islink(right):
+        return False
+    with os.scandir(left) as entries:
+        files = {entry.name: entry for entry in entries}
+    if files.keys() != set(os.listdir(right)):
+        return False
+    directories = []
+    for name, entry in files.items():
+        target = os.path.join(right, name)
+        if entry.is_dir():
+            directories.append((entry.path, target))
+            continue
+        a = entry.stat()
+        b = os.stat(target, follow_symlinks=False)
+        if not stat.S_ISREG(b.st_mode) or a.st_size != b.st_size:
+            return False
+        if os.path.samestat(a, b):
+            continue
+        with open(entry.path, "rb") as src, open(target, "rb") as dst:
+            for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                if chunk != dst.read(len(chunk)):
+                    return False
+    return all(directories_equal(src, dst) for src, dst in directories)
+
+
+def file_stamp(info):
+    # 即使文件大小和 mtime 被恢复，原地写入也会改变 POSIX ctime。
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def regular_stamp(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("不是普通文件")
+    return file_stamp(info)
+
+
+def directory_stamps(path):
+    """记录目录成员。下次目录未增删时，直接检查各文件，避免重新枚举。"""
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError("不是普通目录")
+    with os.scandir(path) as entries:
+        files = {entry.name: regular_stamp(entry.path) for entry in entries}
+    return {"directory": file_stamp(info), "files": files}
+
+
+def directory_matches(path, saved):
+    if file_stamp(os.lstat(path)) != saved["directory"]:
+        return False
+    prefix = os.fspath(path) + os.sep
+    for name, stamp in saved["files"].items():
+        if file_stamp(os.lstat(prefix + name)) != stamp:
+            return False
+    return True
+
+
+def failure_stamp():
+    try:
+        return regular_stamp(MEDIA_FAILURES)
+    except FileNotFoundError:
+        return None
+
+
+def detail_stamps():
+    """同时记录 p/、各帖目录和详情文件，确保新增、删除和原地改写都会使缓存失效。"""
+    root = os.path.join(SITE_DIR, "p")
+    with os.scandir(root) as entries:
+        details = {e.name: directory_stamps(e.path) for e in entries}
+    return {"directory": file_stamp(os.lstat(root)), "posts": details}
+
+
+def details_match(saved):
+    root = os.path.join(SITE_DIR, "p")
+    return (file_stamp(os.lstat(root)) == saved["directory"]
+            and all(directory_matches(os.path.join(root, mid), info)
+                    for mid, info in saved["posts"].items()))
+
+
+def check_cache(cache):
+    """分别判断能否复用媒体摘要、旧站点，以及能否跳过整个重建。"""
+    trusted_state = trusted_site = False
+    if cache:
+        previous = cache["files"]
+        try:
+            trusted_state = previous["state"] == regular_stamp(STATE)
+            trusted_site = (trusted_state and previous["data"] == regular_stamp(DATA)
+                            and previous["site"] == file_stamp(os.lstat(SITE_DIR))
+                            and previous["index"] == regular_stamp(os.path.join(SITE_DIR, "index.html"))
+                            and previous["feed"] == regular_stamp(os.path.join(SITE_DIR, "feed.xml"))
+                            and previous["sitemap"] == regular_stamp(os.path.join(SITE_DIR, "sitemap.xml"))
+                            and details_match(previous["details"])
+                            and directory_matches(os.path.join(SITE_DIR, "media"), previous["published"]))
+            if (trusted_site and previous["failures"] == failure_stamp()
+                    and directory_matches(MEDIA_DIR, previous["media"])):
+                return True, True, True
+        except OSError:
+            pass
+    return trusted_state, trusted_site, False
+
+
+def cache_digest(payload):
+    # 源码、模板、运行时配置或缓存本身发生变化，一律从页面重新构建。
+    config = (CHANNEL, CHANNEL_URL, SITE_TITLE, SITE_DESC, SITE_URL, BLOG_URL,
+              BLOG_LABEL, BLOG_HOVER, GISCUS, BJ, sys.version, regular_stamp(__file__))
+    digest = hashlib.sha256(repr(config).encode())
+    digest.update(CSS.encode())
+    digest.update(JS.encode())
+    digest.update(payload)
+    return digest.digest()
+
+
+def load_cache():
+    """本机可丢弃的加速索引，既不提交也不写入可移植的同步状态。"""
+    try:
+        with open(os.path.join(HERE, ".sync-cache"), "rb") as handle:
+            checksum = handle.read(32)
+            payload = handle.read()
+        if checksum == cache_digest(payload):
+            return json.loads(payload)
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def write_cache(record):
+    try:
+        payload = json.dumps(record, separators=(",", ":")).encode()
+        # 只有可丢弃的索引无需等待磁盘落盘，仍用同目录替换并校验完整性。
+        atomic_write(os.path.join(HERE, ".sync-cache"), cache_digest(payload) + payload, durable=False)
+    except OSError:
+        pass  # 缓存不可用不影响已成功的发布。
+
+
+def save_cache(source, content, posts):
+    try:
+        snapshot = {
+            "data": regular_stamp(DATA), "state": regular_stamp(STATE), "failures": failure_stamp(),
+            "media": directory_stamps(MEDIA_DIR), "site": file_stamp(os.lstat(SITE_DIR)),
+            "index": regular_stamp(os.path.join(SITE_DIR, "index.html")),
+            "feed": regular_stamp(os.path.join(SITE_DIR, "feed.xml")),
+            "sitemap": regular_stamp(os.path.join(SITE_DIR, "sitemap.xml")),
+            "details": detail_stamps(),
+            "published": directory_stamps(os.path.join(SITE_DIR, "media")),
+        }
+        names = {os.path.basename(rel) for p in posts for rel in p["photos"]}
+        if snapshot["media"]["files"].keys() != names or snapshot["published"]["files"].keys() != names:
+            return  # 有孤儿文件清理失败，下次还需要重试。
+        write_cache({"source": source, "content": content, "posts": len(posts), "files": snapshot})
+    except OSError:
+        pass
+
+
+def publish_site(output_dir):
+    """替换 site 目录，失败时恢复旧目录。"""
+    parent = os.path.dirname(SITE_DIR) or "."
+    backup = None
+    if os.path.exists(SITE_DIR):
+        backup = tempfile.mkdtemp(prefix=".site-old-", dir=parent)
+        os.rmdir(backup)
+        os.replace(SITE_DIR, backup)
+    try:
+        os.replace(output_dir, SITE_DIR)
+    except Exception:
+        if backup:
+            os.replace(backup, SITE_DIR)
+        raise
+    if backup:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def update_site(posts, reuse):
+    """完整生成并自检临时站点后再发布，返回是否替换了原站点。"""
+    temp_site = tempfile.mkdtemp(prefix=".site-new-", dir=HERE)
+    try:
+        render(posts, output_dir=temp_site, reuse_media=reuse)
+        validate_site(temp_site, posts)
+        if directories_equal(temp_site, SITE_DIR):
+            return False
+        publish_site(temp_site)
+        return True
+    finally:
+        if os.path.exists(temp_site):
+            shutil.rmtree(temp_site, ignore_errors=True)
+
+
+def report(summary, dry_run):
+    if dry_run:
+        print("dry-run: " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     else:
-        final = posts
+        print(f"posts: {summary['posts']} (pages fetched: {summary['pages']}, "
+              f"downloaded media: {summary['downloaded_media']})")
+    return summary
 
-    ordered = [final[k] for k in sorted(final)]
-    ordered = merge_captions(ordered)
-    # 媒体文件清理（只清没人引用的，删帖后随之清掉）
-    if complete or full:
-        used = set()
-        for p in ordered:
-            for rel in p["photos"]:
-                used.add(os.path.basename(rel))
-        for fn in os.listdir(MEDIA_DIR):
-            if fn.endswith(".jpg") and fn not in used:
-                try:
-                    os.remove(os.path.join(MEDIA_DIR, fn))
-                except OSError:
-                    pass
 
-    os.makedirs(os.path.dirname(DATA), exist_ok=True)
-    with open(DATA, "w", encoding="utf-8") as f:
-        json.dump(ordered, f, ensure_ascii=False, indent=1)
-    render(ordered)
-    print(f"posts: {len(ordered)} (pages fetched: {pages})")
+def sync(full=False, dry_run=False, workers=DEFAULT_WORKERS, timeout=DEFAULT_TIMEOUT,
+         retries=DEFAULT_RETRIES, backoff=DEFAULT_BACKOFF):
+    """执行一次同步。返回变更摘要，CLI 会把摘要打印出来。"""
+    pages, source = fetch_pages(timeout, retries, backoff)
+    summary = {
+        "posts": 0, "pages": len(pages), "complete": True,
+        "data_changed": False, "state_changed": False, "site_changed": False,
+        "removed_media": [], "downloaded_media": 0,
+    }
+    cache = {} if full else load_cache()
+    trusted_state, trusted_site, local_unchanged = check_cache(cache)
+    if local_unchanged and source == cache["source"]:
+        summary["posts"] = cache["posts"]
+        return report(summary, dry_run)
+
+    posts = parse_history(pages)
+    del pages
+    # 浏览量等页面装饰变化时仍完整解析，用合并后的内容和原始图片 URL 判断是否需重建。
+    content = hashlib.sha256(json.dumps(posts, ensure_ascii=False).encode()).hexdigest()
+    if local_unchanged and content == cache["content"]:
+        if not dry_run:
+            write_cache(dict(cache, source=source))
+        summary["posts"] = len(posts)
+        return report(summary, dry_run)
+    try:
+        state = load_state()
+    except (OSError, ValueError) as exc:
+        state = {}
+        full = True
+        trusted_state = trusted_site = False
+        print(f"! sync state invalid, falling back to full sync: {exc}", file=sys.stderr)
+    old_posts = load_posts()
+    if not dry_run:
+        os.makedirs(MEDIA_DIR, exist_ok=True)
+    mappings, media_info, failures = prepare_media(
+        posts, {} if full else state, workers, timeout, retries, backoff,
+        dry_run=dry_run, verified=cache["files"]["media"]["files"] if trusted_state else None,
+    )
+    if failures:
+        if not dry_run:
+            failure_state = dict(state)
+            failure_state.setdefault("version", 1)
+            failure_state.setdefault("posts", {})
+            failure_state.setdefault("media", {})
+            failure_state.setdefault("media_info", {})
+            failure_state["failed_media"] = failures
+            atomic_write(
+                STATE,
+                json.dumps(failure_state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            )
+            atomic_write(MEDIA_FAILURES, json.dumps(failures, ensure_ascii=False, indent=2) + "\n")
+        raise SyncError("媒体下载失败: " + "; ".join(item["url"] for item in failures))
+
+    clean = {post["id"]: stored_post(post) for post in posts}
+    data_changed = old_posts != clean
+    unchanged_posts = {}
+    if trusted_site:
+        unchanged_posts = {
+            str(mid): state["posts"][str(mid)] for mid, post in clean.items()
+            if old_posts.get(mid) == post
+        }
+    new_state = make_state(posts, mappings, media_info, unchanged=unchanged_posts)
+    state_changed = dict(new_state, last_sync=state.get("last_sync")) != state
+    summary.update(
+        posts=len(posts), data_changed=data_changed, state_changed=state_changed,
+        site_changed=not trusted_site or data_changed or state_changed,
+        downloaded_media=sum(info["downloaded"] for info in media_info.values()),
+    )
+    if dry_run:
+        summary["removed_media"] = cleanup_media(posts, True, remove=False)
+        return report(summary, dry_run)
+
+    if summary["site_changed"]:
+        # 只复用已经验证的旧站点文件。绝不将可写的 media 缓存硬链接进已发布站点。
+        reuse = set()
+        if trusted_site:
+            for url, info in media_info.items():
+                old = state["media_info"].get(url, {})
+                if old.get("path") == info["path"] and old.get("sha256") == info["sha256"]:
+                    reuse.add(info["path"])
+        summary["site_changed"] = update_site(posts, reuse)
+
+    # 仅在完整翻页且站点已验证后清理。
+    summary["removed_media"] = cleanup_media(posts, True)
+    if data_changed:
+        atomic_write(DATA, json_posts(posts))
+    if state_changed:
+        atomic_write(STATE, json.dumps(new_state, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    if os.path.exists(MEDIA_FAILURES):
+        atomic_write(MEDIA_FAILURES, "[]\n")
+    save_cache(source, content, posts)
+    return report(summary, dry_run)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="同步 Telegram 频道到静态网页")
+    parser.add_argument("--full", action="store_true", help="忽略同步状态并全量抓取")
+    parser.add_argument("--dry-run", action="store_true", help="只显示变更，不修改 data、media 或 site")
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="媒体下载并发数，最多 4")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="单请求超时秒数")
+    parser.add_argument("--retries", type=int, default=DEFAULT_RETRIES, help="请求重试次数")
+    parser.add_argument("--backoff", type=float, default=DEFAULT_BACKOFF, help="重试退避基数秒数")
+    args = parser.parse_args(argv)
+    try:
+        sync(full=args.full, dry_run=args.dry_run, workers=args.workers,
+             timeout=args.timeout, retries=args.retries, backoff=args.backoff)
+    except (SyncError, OSError, ValueError) as exc:
+        print(f"sync failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 # ---------------------------------------------------------------- render
@@ -435,21 +1079,28 @@ def post_desc(p):
     return s[:120] + ("…" if len(s) > 120 else "")
 
 
-def render(posts):
-    os.makedirs(SITE_DIR, exist_ok=True)
+def render(posts, output_dir=None, *, reuse_media=()):
+    if output_dir is None:
+        output_dir = SITE_DIR
+    os.makedirs(output_dir, exist_ok=True)
     # 把用到的图片复制进 site/media（部署产物是 site 目录）
-    site_media = os.path.join(SITE_DIR, "media")
+    site_media = os.path.join(output_dir, "media")
     shutil.rmtree(site_media, ignore_errors=True)
     os.makedirs(site_media, exist_ok=True)
-    # 每次重写详情页，已删帖子的旧页面随之清掉
-    site_posts = os.path.join(SITE_DIR, "p")
-    shutil.rmtree(site_posts, ignore_errors=True)
-    for p in posts:
-        for rel in p["photos"]:
-            src = os.path.join(HERE, rel)
-            if os.path.exists(src):
-                shutil.copy2(src, os.path.join(site_media, os.path.basename(rel)))
+    for rel in {rel for p in posts for rel in p["photos"]}:
+        name = os.path.basename(rel)
+        dest = os.path.join(site_media, name)
+        if rel in reuse_media:
+            try:
+                os.link(os.path.join(SITE_DIR, "media", name), dest)
+                continue
+            except OSError:
+                pass  # 不支持硬链接时正常复制。
+        shutil.copy2(os.path.join(MEDIA_DIR, name), dest)
 
+    site_posts = os.path.join(output_dir, "p")
+    shutil.rmtree(site_posts, ignore_errors=True)
+    os.makedirs(site_posts, exist_ok=True)
     giscus_js = JS.replace("__GISCUS__", json.dumps(GISCUS, ensure_ascii=False))
 
     def article_html(p, prefix, link_time):
@@ -510,7 +1161,7 @@ def render(posts):
 </body>
 </html>
 """
-    with open(os.path.join(SITE_DIR, "index.html"), "w", encoding="utf-8") as f:
+    with open(os.path.join(output_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write(page)
 
     # 每条动态一个独立页面，方便 Google 单独收录：/moments/p/<id>/
@@ -590,7 +1241,7 @@ def render(posts):
     else:
         sm.append(f'<url><loc>{html.escape(SITE_URL)}</loc></url>')
     sm.append('</urlset>')
-    with open(os.path.join(SITE_DIR, "sitemap.xml"), "w", encoding="utf-8") as f:
+    with open(os.path.join(output_dir, "sitemap.xml"), "w", encoding="utf-8") as f:
         f.write("\n".join(sm) + "\n")
 
     # Atom feed
@@ -612,9 +1263,9 @@ def render(posts):
             f'<subtitle>{html.escape(SITE_DESC)}</subtitle><link href="{SITE_URL}"/>'
             f'<link rel="self" href="{SITE_URL}feed.xml"/><id>{SITE_URL}</id>'
             f'<updated>{updated}</updated>{"".join(entries)}</feed>')
-    with open(os.path.join(SITE_DIR, "feed.xml"), "w", encoding="utf-8") as f:
+    with open(os.path.join(output_dir, "feed.xml"), "w", encoding="utf-8") as f:
         f.write(feed)
 
 
 if __name__ == "__main__":
-    sync(full="--full" in sys.argv)
+    raise SystemExit(main())
