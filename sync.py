@@ -32,9 +32,9 @@ BLOG_LABEL = "RBoy Blog"
 BLOG_HOVER = "去看看瑞Boy的Blog"
 GISCUS = {
     "repo": "rboyy/giscus-",
-    "repo-id": "R_kgDOSr_Htg",
+    "repo-id": "R_kgDOWrAy5w",
     "category": "Announcements",
-    "category-id": "DIC_kwDOSr_Hts4C-Ihb",
+    "category-id": "DIC_kwDOWrAy584DO_UQ",
     "mapping": "specific",
     "strict": "0",
     "reactions-enabled": "1",
